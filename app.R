@@ -1,8 +1,18 @@
 # =====================================================================
 # RNA-seq Explorer : Shiny app (Francais / English)
-# Differential expression (DESeq2 for raw counts, limma for TPM),
-# interactive PCA, volcano plot, heatmap of top up/down genes,
-# significant genes table, gene boxplot.
+#
+# Differential expression (DESeq2 for raw counts, limma for TPM), QC,
+# PCA, volcano, MA plot, heatmap, GO / KEGG enrichment, gene boxplot,
+# exports and HTML report.
+#
+# Structure:
+#   app.R         user interface and server
+#   R/i18n.R      translations (fr / en)
+#   R/analysis.R  analysis functions (unit-tested)
+#   R/plots.R     plot helpers
+#   report/       R Markdown template of the HTML report
+#
+# Shiny sources every file of R/ automatically before app.R.
 # =====================================================================
 
 library(shiny)
@@ -14,237 +24,13 @@ library(SummarizedExperiment)
 
 options(shiny.maxRequestSize = 200 * 1024^2)  # uploads up to 200 MB
 
-# =====================================================================
-# TRANSLATIONS
-# =====================================================================
-i18n <- list(
-  fr = list(
-    title = "Explorateur RNA-seq : expression diff\u00e9rentielle",
-    h_data = "1. Donn\u00e9es",
-    example = "Utiliser le jeu d'exemple (airway, comptages bruts)",
-    datatype = "Type de donn\u00e9es",
-    dt_counts = "Comptages bruts (DESeq2)",
-    dt_tpm = "TPM / valeurs normalis\u00e9es (limma)",
-    help_type = "Comptages bruts : entiers (lectures par g\u00e8ne). TPM/FPKM : valeurs d\u00e9cimales normalis\u00e9es.",
-    counts_file = "Matrice d'expression (g\u00e8nes x \u00e9chantillons)",
-    meta_file = "M\u00e9tadonn\u00e9es (\u00e9chantillons x variables)",
-    sep = "S\u00e9parateur des fichiers",
-    sep_tab = "Tabulation (TSV)",
-    sep_comma = "Virgule (,)",
-    sep_semi = "Point-virgule (;)",
-    orgdb = "Organisme (pour les symboles de g\u00e8nes)",
-    org_human = "Humain",
-    org_mouse = "Souris",
-    org_none = "Aucun",
-    idtype = "Type d'identifiant des g\u00e8nes",
-    id_ensembl = "Ensembl (ENSG...)",
-    id_entrez = "Entrez (num\u00e9ros)",
-    id_symbol = "D\u00e9j\u00e0 des symboles",
-    h_design = "2. Design",
-    cond = "Variable \u00e0 comparer",
-    ref = "Groupe de r\u00e9f\u00e9rence (contr\u00f4le)",
-    test = "Groupe \u00e0 comparer (trait\u00e9)",
-    batch = "Variable de correction (optionnel)",
-    batch_none = "(aucun)",
-    minc = "Filtre : somme minimale par g\u00e8ne (tous \u00e9chantillons)",
-    run = "Lancer l'analyse",
-    h_thr = "3. Seuils",
-    padj = "Seuil padj",
-    lfc = "Seuil |log2 Fold Change|",
-    dl = "T\u00e9l\u00e9charger les r\u00e9sultats (TSV)",
-    tab_overview = "Aper\u00e7u des donn\u00e9es",
-    tab_pca = "PCA",
-    tab_volcano = "Volcano plot",
-    tab_heatmap = "Heatmap",
-    tab_sig = "G\u00e8nes significatifs",
-    tab_box = "Boxplot d'un g\u00e8ne",
-    h_expr_head = "Matrice d'expression (extrait)",
-    h_meta_head = "M\u00e9tadonn\u00e9es",
-    color_by = "Colorier par",
-    pca_labels = "Afficher les noms des \u00e9chantillons",
-    pca_help = "Survole un point pour voir l'\u00e9chantillon.",
-    volcano_help = "Survole un point pour voir le g\u00e8ne, clique dessus pour afficher sa fiche.",
-    no_gene = "Aucun g\u00e8ne s\u00e9lectionn\u00e9.",
-    gene = "G\u00e8ne",
-    hm_n = "Nombre de g\u00e8nes par sens (up / down)",
-    hm_rank = "Classer les g\u00e8nes par",
-    rank_lfc = "Fold change (|log2FC|)",
-    rank_padj = "p-value ajust\u00e9e (padj)",
-    hm_scale = "Centrer-r\u00e9duire par g\u00e8ne (z-score)",
-    hm_help = "Les g\u00e8nes sur-exprim\u00e9s (\u25b2) sont en haut, les sous-exprim\u00e9s (\u25bc) en bas. Les seuils padj et log2FC de la barre lat\u00e9rale s'appliquent. Les \u00e9chantillons sont regroup\u00e9s par condition.",
-    hm_none = "Aucun g\u00e8ne significatif avec ces seuils : assouplis padj ou |log2FC|.",
-    hm_value = "expression",
-    up = "Sur-exprim\u00e9",
-    down = "Sous-exprim\u00e9",
-    ns = "Non significatif",
-    sample = "\u00c9chantillon",
-    mean_expr = "Expression moyenne",
-    status = "Statut",
-    col_gene = "ID",
-    col_symbol = "Symbole",
-    col_mean = "Expr. moyenne",
-    col_lfc = "log2FC",
-    col_padj = "padj",
-    col_status = "Statut",
-    col_card = "Fiche",
-    y_counts = "Comptages normalis\u00e9s (\u00e9chelle log)",
-    y_tpm = "log2(TPM + 1)",
-    m_pickcond = "Choisis la variable \u00e0 comparer.",
-    m_samegrp = "Le groupe de r\u00e9f\u00e9rence doit diff\u00e9rer du groupe compar\u00e9.",
-    m_match = "Les noms des colonnes de la matrice doivent correspondre aux noms de lignes des m\u00e9tadonn\u00e9es.",
-    m_min3 = "Il faut au moins 3 \u00e9chantillons.",
-    m_min2 = "Il faut au moins 2 \u00e9chantillons dans chacun des deux groupes compar\u00e9s.",
-    m_nonum = "Aucune colonne num\u00e9rique trouv\u00e9e : v\u00e9rifie le s\u00e9parateur des fichiers.",
-    m_ignored = "Colonne(s) texte ignor\u00e9e(s) dans la matrice : %s",
-    m_na = "La matrice contient des valeurs manquantes (NA).",
-    m_filter = "Aucun g\u00e8ne ne passe le filtre.",
-    m_prog_deseq = "Analyse DESeq2 en cours...",
-    m_prog_limma = "Analyse limma en cours...",
-    m_nolimma = "Le package limma n'est pas install\u00e9 : BiocManager::install('limma')",
-    m_airway = "Le jeu d'exemple airway contient des comptages bruts : choisis \u00ab Comptages bruts \u00bb.",
-    m_contrast = "Impossible de construire le contraste (v\u00e9rifie les noms de groupes).",
-    m_nopkg = "Le package %s n'est pas install\u00e9 : symboles officiels indisponibles. Installe-le avec BiocManager::install('%s').",
-    m_conv = "Conversion en symboles impossible : %s",
-    m_nosym = "Aucun symbole trouv\u00e9 : v\u00e9rifie l'organisme et le type d'identifiant."
-  ),
-  en = list(
-    title = "RNA-seq explorer: differential expression",
-    h_data = "1. Data",
-    example = "Use the example dataset (airway, raw counts)",
-    datatype = "Data type",
-    dt_counts = "Raw counts (DESeq2)",
-    dt_tpm = "TPM / normalized values (limma)",
-    help_type = "Raw counts: integers (reads per gene). TPM/FPKM: normalized decimal values.",
-    counts_file = "Expression matrix (genes x samples)",
-    meta_file = "Metadata (samples x variables)",
-    sep = "File separator",
-    sep_tab = "Tab (TSV)",
-    sep_comma = "Comma (,)",
-    sep_semi = "Semicolon (;)",
-    orgdb = "Organism (for gene symbols)",
-    org_human = "Human",
-    org_mouse = "Mouse",
-    org_none = "None",
-    idtype = "Gene identifier type",
-    id_ensembl = "Ensembl (ENSG...)",
-    id_entrez = "Entrez (numbers)",
-    id_symbol = "Already symbols",
-    h_design = "2. Design",
-    cond = "Variable to compare",
-    ref = "Reference group (control)",
-    test = "Group to compare (treated)",
-    batch = "Correction variable (optional)",
-    batch_none = "(none)",
-    minc = "Filter: minimum total per gene (all samples)",
-    run = "Run analysis",
-    h_thr = "3. Thresholds",
-    padj = "padj threshold",
-    lfc = "|log2 Fold Change| threshold",
-    dl = "Download results (TSV)",
-    tab_overview = "Data overview",
-    tab_pca = "PCA",
-    tab_volcano = "Volcano plot",
-    tab_heatmap = "Heatmap",
-    tab_sig = "Significant genes",
-    tab_box = "Gene boxplot",
-    h_expr_head = "Expression matrix (preview)",
-    h_meta_head = "Metadata",
-    color_by = "Color by",
-    pca_labels = "Show sample names",
-    pca_help = "Hover over a point to see the sample.",
-    volcano_help = "Hover over a point to see the gene, click it to show its profile.",
-    no_gene = "No gene selected.",
-    gene = "Gene",
-    hm_n = "Number of genes per direction (up / down)",
-    hm_rank = "Rank genes by",
-    rank_lfc = "Fold change (|log2FC|)",
-    rank_padj = "Adjusted p-value (padj)",
-    hm_scale = "Scale per gene (z-score)",
-    hm_help = "Up-regulated genes (\u25b2) are at the top, down-regulated genes (\u25bc) at the bottom. The padj and log2FC thresholds from the sidebar apply. Samples are grouped by condition.",
-    hm_none = "No significant gene with these thresholds: relax padj or |log2FC|.",
-    hm_value = "expression",
-    up = "Up",
-    down = "Down",
-    ns = "Not significant",
-    sample = "Sample",
-    mean_expr = "Mean expression",
-    status = "Status",
-    col_gene = "ID",
-    col_symbol = "Symbol",
-    col_mean = "Mean expr.",
-    col_lfc = "log2FC",
-    col_padj = "padj",
-    col_status = "Status",
-    col_card = "Profile",
-    y_counts = "Normalized counts (log scale)",
-    y_tpm = "log2(TPM + 1)",
-    m_pickcond = "Choose the variable to compare.",
-    m_samegrp = "The reference group must differ from the compared group.",
-    m_match = "Matrix column names must match the metadata row names.",
-    m_min3 = "At least 3 samples are required.",
-    m_min2 = "At least 2 samples are needed in each of the two compared groups.",
-    m_nonum = "No numeric column found: check the file separator.",
-    m_ignored = "Text column(s) ignored in the matrix: %s",
-    m_na = "The matrix contains missing values (NA).",
-    m_filter = "No gene passes the filter.",
-    m_prog_deseq = "Running DESeq2...",
-    m_prog_limma = "Running limma...",
-    m_nolimma = "Package limma is not installed: BiocManager::install('limma')",
-    m_airway = "The airway example contains raw counts: choose \u201cRaw counts\u201d.",
-    m_contrast = "Cannot build the contrast (check the group names).",
-    m_nopkg = "Package %s is not installed: official symbols unavailable. Install it with BiocManager::install('%s').",
-    m_conv = "Symbol conversion failed: %s",
-    m_nosym = "No symbol found: check the organism and identifier type."
-  )
-)
-
-miss <- setdiff(names(i18n$fr), names(i18n$en))
-miss <- c(miss, setdiff(names(i18n$en), names(i18n$fr)))
-if (length(miss)) warning("Missing translations: ", paste(miss, collapse = ", "))
-
-tx <- function(lang, key) {
-  v <- i18n[[lang]][[key]]
-  if (is.null(v)) key else v
+# Packages loaded dynamically (requireNamespace, getExportedValue, data(...)).
+# Never executed: it only lets rsconnect / renv detect these dependencies.
+if (FALSE) {
+  library(limma); library(airway); library(apeglm); library(ashr)
+  library(clusterProfiler); library(org.Hs.eg.db); library(org.Mm.eg.db)
+  library(rmarkdown); library(AnnotationDbi)
 }
-
-# Named choices (label = value) in a given language
-mkch <- function(lang, vals, keys) {
-  setNames(vals, vapply(keys, function(k) tx(lang, k), character(1)))
-}
-ch_datatype <- function(l) mkch(l, c("counts", "tpm"), c("dt_counts", "dt_tpm"))
-ch_sep  <- function(l) mkch(l, c("\t", ",", ";"), c("sep_tab", "sep_comma", "sep_semi"))
-ch_org  <- function(l) mkch(l, c("human", "mouse", "none"), c("org_human", "org_mouse", "org_none"))
-ch_id   <- function(l) mkch(l, c("ENSEMBL", "ENTREZID", "SYMBOL"), c("id_ensembl", "id_entrez", "id_symbol"))
-ch_rank <- function(l) mkch(l, c("lfc", "padj"), c("rank_lfc", "rank_padj"))
-ch_batch <- function(l, cols = character(0)) {
-  setNames(c("__none__", cols), c(tx(l, "batch_none"), cols))
-}
-
-dt_lang <- function(l) {
-  if (l == "fr") {
-    list(search = "Rechercher :", lengthMenu = "Afficher _MENU_ entr\u00e9es",
-         info = "_START_ \u00e0 _END_ sur _TOTAL_ entr\u00e9es",
-         infoEmpty = "Aucune entr\u00e9e", zeroRecords = "Aucun r\u00e9sultat",
-         paginate = list(previous = "Pr\u00e9c\u00e9dent", `next` = "Suivant",
-                         first = "Premier", last = "Dernier"))
-  } else NULL
-}
-
-# ---------- Helpers ----------
-T <- function(key) textOutput(paste0("t_", key), inline = TRUE)
-
-lire_tableau <- function(path, sep, check_names) {
-  read.table(path, header = TRUE, sep = sep, row.names = 1,
-             check.names = check_names, stringsAsFactors = FALSE,
-             quote = "\"", comment.char = "")
-}
-
-vline <- function(x, col = "black", w = 1, dash = "dash")
-  list(type = "line", x0 = x, x1 = x, y0 = 0, y1 = 1, yref = "paper",
-       line = list(dash = dash, color = col, width = w))
-hline <- function(y, col = "black", w = 1, dash = "dash")
-  list(type = "line", x0 = 0, x1 = 1, xref = "paper", y0 = y, y1 = y,
-       line = list(dash = dash, color = col, width = w))
 
 # =====================================================================
 # UI
@@ -254,71 +40,120 @@ ui <- fluidPage(
     radioButtons("lang", NULL,
                  c("Fran\u00e7ais" = "fr", "English" = "en"),
                  selected = "fr", inline = TRUE)))),
-  titlePanel(T("title"), windowTitle = "RNA-seq Explorer"),
+  titlePanel(tl("title"), windowTitle = "RNA-seq Explorer"),
   sidebarLayout(
     sidebarPanel(
-      h4(T("h_data")),
-      checkboxInput("example", T("example"), FALSE),
-      selectInput("datatype", T("datatype"), ch_datatype("fr")),
-      helpText(T("help_type")),
+      h4(tl("h_data")),
+      checkboxInput("example", tl("example"), FALSE),
+      selectInput("datatype", tl("datatype"), ch_datatype("fr")),
+      helpText(tl("help_type")),
       conditionalPanel(
         "!input.example",
-        fileInput("counts_file", T("counts_file"),
+        fileInput("counts_file", tl("counts_file"),
                   accept = c(".tsv", ".txt", ".csv")),
-        fileInput("meta_file", T("meta_file"),
+        fileInput("meta_file", tl("meta_file"),
                   accept = c(".tsv", ".txt", ".csv")),
-        selectInput("sep", T("sep"), ch_sep("fr"), selected = "\t")
+        selectInput("sep", tl("sep"), ch_sep("fr"), selected = "\t")
       ),
-      selectInput("orgdb", T("orgdb"), ch_org("fr")),
-      selectInput("idtype", T("idtype"), ch_id("fr")),
+      selectInput("orgdb", tl("orgdb"), ch_org("fr")),
+      selectInput("idtype", tl("idtype"), ch_id("fr")),
       hr(),
-      h4(T("h_design")),
-      selectInput("cond", T("cond"), choices = NULL),
-      selectInput("ref", T("ref"), choices = NULL),
-      selectInput("test", T("test"), choices = NULL),
-      selectInput("batch", T("batch"), choices = ch_batch("fr")),
-      numericInput("minc", T("minc"), value = 10, min = 0),
-      actionButton("run", T("run"), class = "btn-primary"),
+      h4(tl("h_design")),
+      selectInput("cond", tl("cond"), choices = NULL),
+      selectInput("ref", tl("ref"), choices = NULL),
+      selectInput("test", tl("test"), choices = NULL),
+      selectInput("batch", tl("batch"), choices = ch_batch("fr")),
+      numericInput("minc", tl("minc"), value = 10, min = 0),
+      conditionalPanel(
+        "input.datatype == 'counts'",
+        checkboxInput("shrink", tl("shrink"), FALSE),
+        helpText(tl("shrink_help"))
+      ),
+      conditionalPanel(
+        "input.datatype == 'tpm'",
+        checkboxInput("limma_trend", tl("limma_trend"), TRUE)
+      ),
+      actionButton("run", tl("run"), class = "btn-primary"),
+      actionButton("apply", tl("apply_cmp")),
+      helpText(tl("apply_help")),
       hr(),
-      h4(T("h_thr")),
-      sliderInput("padj", T("padj"), 0.001, 0.1, 0.05, step = 0.001),
-      sliderInput("lfc", T("lfc"), 0, 4, 1, step = 0.25),
+      h4(tl("h_thr")),
+      sliderInput("padj", tl("padj"), 0.001, 0.1, 0.05, step = 0.001),
+      sliderInput("lfc", tl("lfc"), 0, 4, 1, step = 0.25),
       hr(),
-      downloadButton("dl", T("dl"))
+      h4(tl("h_dl")),
+      downloadButton("dl", tl("dl")),
+      br(), br(),
+      downloadButton("dl_sig", tl("dl_sig")),
+      br(), br(),
+      downloadButton("dl_norm", tl("dl_norm")),
+      br(), br(),
+      downloadButton("dl_report", tl("dl_report"))
     ),
     mainPanel(
       tabsetPanel(
         id = "tabs",
-        tabPanel(T("tab_overview"), value = "overview",
-                 h4(T("h_expr_head")),
+        tabPanel(tl("tab_overview"), value = "overview",
+                 h4(tl("h_expr_head")),
                  tableOutput("head_counts"),
-                 h4(T("h_meta_head")),
+                 h4(tl("h_meta_head")),
                  tableOutput("head_meta")),
-        tabPanel(T("tab_pca"), value = "pca",
+        tabPanel(tl("tab_qc"), value = "qc",
+                 helpText(tl("qc_help")),
+                 h4(tl("qc_libsize")),
+                 plotlyOutput("qc_lib", height = "320px"),
+                 h4(tl("qc_box")),
+                 plotlyOutput("qc_box", height = "380px"),
+                 h4(tl("qc_dist")),
+                 plotlyOutput("qc_dist", height = "520px")),
+        tabPanel(tl("tab_pca"), value = "pca",
                  fluidRow(
-                   column(5, selectInput("color", T("color_by"), choices = NULL)),
-                   column(7, br(), checkboxInput("pca_labels", T("pca_labels"), FALSE))
+                   column(5, selectInput("color", tl("color_by"), choices = NULL)),
+                   column(7, br(), checkboxInput("pca_labels", tl("pca_labels"), FALSE))
                  ),
-                 helpText(T("pca_help")),
+                 helpText(tl("pca_help")),
                  plotlyOutput("pca", height = "500px")),
-        tabPanel(T("tab_volcano"), value = "volcano",
-                 helpText(T("volcano_help")),
+        tabPanel(tl("tab_volcano"), value = "volcano",
+                 helpText(tl("volcano_help")),
                  plotlyOutput("volcano", height = "500px"),
-                 uiOutput("gene_info"),
+                 uiOutput("gene_info_v"),
                  plotOutput("geneplot_v", height = "300px")),
-        tabPanel(T("tab_heatmap"), value = "heatmap",
+        tabPanel(tl("tab_ma"), value = "ma",
+                 helpText(tl("ma_help")),
+                 plotlyOutput("ma", height = "500px"),
+                 uiOutput("gene_info_m"),
+                 plotOutput("geneplot_m", height = "300px")),
+        tabPanel(tl("tab_heatmap"), value = "heatmap",
                  fluidRow(
-                   column(3, numericInput("hm_n", T("hm_n"), value = 10,
+                   column(3, numericInput("hm_n", tl("hm_n"), value = 10,
                                           min = 1, max = 50, step = 1)),
-                   column(5, selectInput("hm_rank", T("hm_rank"), ch_rank("fr"))),
-                   column(4, br(), checkboxInput("hm_scale", T("hm_scale"), TRUE))
+                   column(5, selectInput("hm_rank", tl("hm_rank"), ch_rank("fr"))),
+                   column(4, br(), checkboxInput("hm_scale", tl("hm_scale"), TRUE))
                  ),
-                 helpText(T("hm_help")),
+                 helpText(tl("hm_help")),
                  plotlyOutput("heatmap", height = "650px")),
-        tabPanel(T("tab_sig"), value = "sig", DTOutput("table")),
-        tabPanel(T("tab_box"), value = "box",
-                 selectizeInput("gene", T("gene"), choices = NULL),
-                 plotOutput("geneplot", height = "400px"))
+        tabPanel(tl("tab_sig"), value = "sig", DTOutput("table")),
+        tabPanel(tl("tab_box"), value = "box",
+                 selectizeInput("gene", tl("gene"), choices = NULL),
+                 plotOutput("geneplot", height = "400px")),
+        tabPanel(tl("tab_enrich"), value = "enrich",
+                 helpText(tl("enr_help")),
+                 fluidRow(
+                   column(3, selectInput("enr_db", tl("enr_db"),
+                                         c("GO" = "GO", "KEGG" = "KEGG"))),
+                   column(3, conditionalPanel(
+                     "input.enr_db == 'GO'",
+                     selectInput("enr_ont", tl("enr_ont"),
+                                 c("BP" = "BP", "MF" = "MF", "CC" = "CC")))),
+                   column(3, selectInput("enr_dir", tl("enr_dir"), ch_enr_dir("fr"))),
+                   column(3, numericInput("enr_pcut", tl("enr_pcut"), value = 0.05,
+                                          min = 0.001, max = 1, step = 0.01))
+                 ),
+                 actionButton("enr_run", tl("enr_run"), class = "btn-primary"),
+                 downloadButton("enr_dl", tl("enr_dl")),
+                 br(), br(),
+                 plotOutput("enr_plot", height = "480px"),
+                 DTOutput("enr_table"))
       )
     )
   )
@@ -337,7 +172,7 @@ server <- function(input, output, session) {
   }
   tr_iso <- function(key, ...) isolate(tr(key, ...))
 
-  # One text output per translation key (used by T() in the UI)
+  # One text output per translation key (used by tl() in the UI)
   for (k in names(i18n$fr)) local({
     kk <- k
     output[[paste0("t_", kk)]] <- renderText(tr(kk))
@@ -351,61 +186,48 @@ server <- function(input, output, session) {
     updateSelectInput(session, "orgdb",    choices = ch_org(l),      selected = input$orgdb)
     updateSelectInput(session, "idtype",   choices = ch_id(l),       selected = input$idtype)
     updateSelectInput(session, "hm_rank",  choices = ch_rank(l),     selected = input$hm_rank)
+    updateSelectInput(session, "enr_dir",  choices = ch_enr_dir(l),  selected = input$enr_dir)
     cols <- tryCatch(colnames(meta_raw()), error = function(e) character(0))
     updateSelectInput(session, "batch", choices = ch_batch(l, cols),
                       selected = input$batch)
   })
 
   # ---------- Data reading ----------
+  example_data <- reactive(load_airway())
+
   counts_df <- reactive({
     if (isTRUE(input$example)) {
-      e <- new.env()
-      data("airway", package = "airway", envir = e)
-      as.data.frame(assay(e$airway))
+      example_data()$counts
     } else {
       req(input$counts_file)
-      lire_tableau(input$counts_file$datapath, input$sep, FALSE)
+      read_table(input$counts_file$datapath, input$sep, FALSE)
     }
-  })
-
-  # Symbols possibly present in the file (text column, e.g. gene_name)
-  file_symbols <- reactive({
-    df <- counts_df()
-    txt <- !vapply(df, is.numeric, logical(1))
-    if (any(txt)) {
-      s <- as.character(df[[which(txt)[1]]])
-      setNames(s, rownames(df))
-    } else NULL
-  })
-
-  counts_raw <- reactive({
-    df <- counts_df()
-    num <- vapply(df, is.numeric, logical(1))
-    validate(need(any(num), tr_iso("m_nonum")))
-    if (!all(num)) {
-      showNotification(
-        tr_iso("m_ignored", paste(colnames(df)[!num], collapse = ", ")),
-        type = "message", duration = 8)
-    }
-    m <- as.matrix(df[, num, drop = FALSE])
-    validate(need(!anyNA(m), tr_iso("m_na")))
-    if (input$datatype == "counts") {
-      m <- round(m)
-      storage.mode(m) <- "integer"
-    }
-    m
   })
 
   meta_raw <- reactive({
     if (isTRUE(input$example)) {
-      e <- new.env()
-      data("airway", package = "airway", envir = e)
-      as.data.frame(colData(e$airway))
+      example_data()$meta
     } else {
       req(input$meta_file)
-      lire_tableau(input$meta_file$datapath, input$sep, TRUE)
+      read_table(input$meta_file$datapath, input$sep, TRUE)
     }
   })
+
+  # Numeric matrix + symbols found in the file (text column, e.g. gene_name)
+  counts_split <- reactive({
+    sp <- split_matrix(counts_df(), as_counts = input$datatype == "counts")
+    validate(
+      need(!identical(sp$error, "nonum"), tr_iso("m_nonum")),
+      need(!identical(sp$error, "na"), tr_iso("m_na"))
+    )
+    if (length(sp$ignored)) {
+      showNotification(tr_iso("m_ignored", paste(sp$ignored, collapse = ", ")),
+                       type = "message", duration = 8)
+    }
+    sp
+  })
+  counts_raw <- reactive(counts_split()$matrix)
+  file_symbols <- reactive(counts_split()$symbols)
 
   observeEvent(meta_raw(), {
     cols <- colnames(meta_raw())
@@ -431,7 +253,9 @@ server <- function(input, output, session) {
   }, rownames = TRUE)
   output$head_meta <- renderTable(meta_raw(), rownames = TRUE)
 
-  # ---------- Analysis (DESeq2 or limma) ----------
+  # ---------- Model fit (Run analysis) ----------
+  # DESeq2 / limma are fitted on all samples once. Any pair of groups can then
+  # be compared with "Apply comparison" without refitting the model.
   analysis <- eventReactive(input$run, {
     validate(
       need(input$cond != "", tr("m_pickcond")),
@@ -441,128 +265,95 @@ server <- function(input, output, session) {
     meta <- meta_raw()
     validate(need(all(colnames(cts) %in% rownames(meta)), tr("m_match")))
     validate(need(ncol(cts) >= 3, tr("m_min3")))
-
     meta <- meta[colnames(cts), , drop = FALSE]
-    cond <- input$cond
-    meta[[cond]] <- relevel(factor(meta[[cond]]), ref = input$ref)
 
-    tab <- table(meta[[cond]])
-    validate(need(tab[[input$ref]] >= 2 && tab[[input$test]] >= 2, tr("m_min2")))
+    gs <- group_sizes(meta, input$cond)
+    validate(need(all(c(input$ref, input$test) %in% names(gs)) &&
+                    gs[[input$ref]] >= 2 && gs[[input$test]] >= 2,
+                  tr("m_min2")))
 
-    batch <- input$batch
-    use_batch <- !is.null(batch) && batch != "__none__" && batch != cond
-    if (use_batch) meta[[batch]] <- factor(meta[[batch]])
-    design <- if (use_batch) as.formula(paste("~", batch, "+", cond))
-              else as.formula(paste("~", cond))
-
-    if (input$datatype == "counts") {
-      # ---- DESeq2 ----
-      withProgress(message = tr("m_prog_deseq"), value = 0.2, {
-        dds <- DESeqDataSetFromMatrix(countData = cts, colData = meta,
-                                      design = design)
-        dds <- dds[rowSums(counts(dds)) >= input$minc, ]
-        validate(need(nrow(dds) > 0, tr("m_filter")))
-        incProgress(0.3)
-        dds <- DESeq(dds)
-        incProgress(0.3)
-        vsd <- if (nrow(dds) >= 1000) vst(dds, blind = FALSE)
-               else varianceStabilizingTransformation(dds, blind = FALSE)
-        incProgress(0.2)
-      })
-      rr <- as.data.frame(results(dds, contrast = c(cond, input$test, input$ref)))
-      res <- data.frame(gene = rownames(rr), baseMean = rr$baseMean,
-                        log2FoldChange = rr$log2FoldChange, padj = rr$padj,
-                        stringsAsFactors = FALSE)
-      expr <- assay(vsd)
-    } else {
-      # ---- limma on log2(TPM + 1) ----
+    if (input$datatype == "tpm") {
       validate(
         need(requireNamespace("limma", quietly = TRUE), tr("m_nolimma")),
         need(!isTRUE(input$example), tr("m_airway"))
       )
-      withProgress(message = tr("m_prog_limma"), value = 0.3, {
-        cts <- cts[rowSums(cts) >= input$minc, , drop = FALSE]
-        validate(need(nrow(cts) > 0, tr("m_filter")))
-        y  <- log2(cts + 1)
-        dm <- model.matrix(design, data = meta)
-        coefname <- paste0(cond, input$test)
-        validate(need(coefname %in% colnames(dm), tr("m_contrast")))
-        fit <- limma::eBayes(limma::lmFit(y, dm))
-        tt  <- limma::topTable(fit, coef = coefname, number = Inf,
-                               sort.by = "none")
-        incProgress(0.5)
-      })
-      res <- data.frame(gene = rownames(tt),
-                        baseMean = rowMeans(cts)[rownames(tt)],
-                        log2FoldChange = tt$logFC, padj = tt$adj.P.Val,
-                        stringsAsFactors = FALSE)
-      expr <- y
-      dds <- NULL
     }
 
-    list(type = input$datatype, dds = dds, expr = expr, res = res,
-         meta = meta, cond = cond, ref = input$ref, test = input$test)
+    on_error <- function(e) {
+      msg <- conditionMessage(e)
+      if (identical(msg, "nofilter")) validate(need(FALSE, tr_iso("m_filter")))
+      validate(need(FALSE, tr_iso("m_fit_fail", msg)))
+    }
+    if (input$datatype == "counts") {
+      withProgress(message = tr("m_prog_deseq"), value = 0.4,
+        tryCatch(fit_deseq(cts, meta, input$cond, input$ref, input$batch,
+                           input$minc), error = on_error))
+    } else {
+      withProgress(message = tr("m_prog_limma"), value = 0.4,
+        tryCatch(fit_limma(cts, meta, input$cond, input$ref, input$batch,
+                           input$minc), error = on_error))
+    }
+  })
+
+  # ---------- Comparison (Run analysis or Apply comparison) ----------
+  de_res <- eventReactive(list(input$run, input$apply), {
+    a <- analysis()
+    ref <- input$ref
+    test <- input$test
+    validate(need(ref != test, tr("m_samegrp")))
+    gs <- group_sizes(a$meta, a$cond)
+    validate(need(all(c(ref, test) %in% names(gs)) &&
+                    gs[[ref]] >= 2 && gs[[test]] >= 2, tr("m_min2")))
+
+    out <- withProgress(message = tr("m_prog_cmp"), value = 0.5, {
+      tryCatch(
+        if (a$type == "counts") {
+          contrast_deseq(a, test, ref, shrink = isTRUE(input$shrink))
+        } else {
+          contrast_limma(a, test, ref, trend = isTRUE(input$limma_trend))
+        },
+        error = function(e) validate(need(FALSE, tr_iso("m_contrast"))))
+    })
+    if (!is.null(out$note)) {
+      showNotification(tr_iso("m_shrink_fail", out$note),
+                       type = "warning", duration = 10)
+    }
+    out$ref <- ref
+    out$test <- test
+    out$shrink <- isTRUE(input$shrink) && a$type == "counts" && is.null(out$note)
+    out
+  })
+
+  cmp_label <- reactive({
+    d <- de_res()
+    paste0(d$test, " vs ", d$ref)
   })
 
   # ---------- Gene symbols ----------
   annot <- reactive({
     a <- analysis()
-    ids <- rownames(a$expr)
-    out <- setNames(ids, ids)
-
-    # 1) symbols present in the file (text column)
-    fs <- file_symbols()
-    if (!is.null(fs)) {
-      f <- unname(fs[ids])
-      ok <- !is.na(f) & f != ""
-      out[ok] <- f[ok]
-    }
-    if (input$orgdb == "none" || input$idtype == "SYMBOL") return(out)
-
-    # 2) official symbols from org.*.eg.db (take priority)
-    pkg <- c(human = "org.Hs.eg.db", mouse = "org.Mm.eg.db")[[input$orgdb]]
-    if (!requireNamespace(pkg, quietly = TRUE)) {
-      showNotification(tr_iso("m_nopkg", pkg, pkg), type = "error", duration = NULL)
-      return(out)
-    }
-    db <- getExportedValue(pkg, pkg)
-    keys <- if (input$idtype == "ENSEMBL") sub("\\.[0-9]+$", "", ids) else ids
-    sym <- tryCatch(
-      suppressMessages(AnnotationDbi::mapIds(db, keys = keys,
-                                             keytype = input$idtype,
-                                             column = "SYMBOL",
-                                             multiVals = "first")),
-      error = function(e) {
-        showNotification(tr_iso("m_conv", conditionMessage(e)),
-                         type = "error", duration = NULL)
-        NULL
-      })
-    if (is.null(sym)) return(out)
-    sym <- unname(sym)
-    ok <- !is.na(sym)
-    if (!any(ok)) {
+    m <- map_symbols(rownames(a$expr), file_symbols(), input$orgdb, input$idtype)
+    iss <- m$issues
+    if (!is.null(iss$nopkg))
+      showNotification(tr_iso("m_nopkg", iss$nopkg, iss$nopkg),
+                       type = "error", duration = NULL)
+    if (!is.null(iss$conv))
+      showNotification(tr_iso("m_conv", iss$conv), type = "error", duration = NULL)
+    if (!is.null(iss$nosym))
       showNotification(tr_iso("m_nosym"), type = "warning", duration = NULL)
-    }
-    out[ok] <- sym[ok]
-    out
+    m$symbols
   })
 
   # ---------- Results ----------
   res_base <- reactive({
-    r <- analysis()$res
+    r <- de_res()$res
     r$symbol <- unname(annot()[r$gene])
     r <- r[!is.na(r$padj), ]
     rownames(r) <- NULL
     r
   })
 
-  res_df <- reactive({
-    r <- res_base()
-    r$status <- ifelse(r$padj < input$padj & r$log2FoldChange > input$lfc, "Up",
-                ifelse(r$padj < input$padj & r$log2FoldChange < -input$lfc, "Down",
-                       "NS"))
-    r
-  })
+  res_df <- reactive(classify_status(res_base(), input$padj, input$lfc))
 
   gene_choices <- reactive({
     r <- res_base()
@@ -573,21 +364,68 @@ server <- function(input, output, session) {
 
   observe({
     updateSelectizeInput(session, "gene", choices = gene_choices(),
-                         server = TRUE)
+                         selected = isolate(input$gene), server = TRUE)
+  })
+
+  select_gene <- function(g) {
+    updateSelectizeInput(session, "gene", choices = gene_choices(),
+                         selected = g, server = TRUE)
+  }
+
+  # ---------- Quality control ----------
+  group_colors <- reactive({
+    a <- analysis()
+    grp <- as.character(a$meta[colnames(a$expr), a$cond])
+    setNames(grp, colnames(a$expr))
+  })
+
+  output$qc_lib <- renderPlotly({
+    a <- analysis()
+    tot <- colSums(a$cts_all)
+    d <- data.frame(sample = factor(names(tot), levels = names(tot)),
+                    total = as.numeric(tot),
+                    grp = group_colors()[names(tot)])
+    plot_ly(d, x = ~sample, y = ~total, color = ~grp, type = "bar",
+            text = ~paste0("<b>", sample, "</b><br>", tr("qc_total"), " : ",
+                           format(round(total, 1), big.mark = " ")),
+            hoverinfo = "text") |>
+      layout(xaxis = list(title = "", tickangle = -45),
+             yaxis = list(title = tr("qc_total")),
+             legend = list(title = list(text = a$cond))) |>
+      plotly_export("qc_library_size")
+  })
+
+  output$qc_box <- renderPlotly({
+    a <- analysis()
+    m <- a$expr
+    set.seed(1)
+    m <- m[sample(nrow(m), min(nrow(m), 3000)), , drop = FALSE]
+    d <- data.frame(sample = factor(rep(colnames(m), each = nrow(m)),
+                                    levels = colnames(m)),
+                    value = as.vector(m))
+    d$grp <- group_colors()[as.character(d$sample)]
+    plot_ly(d, x = ~sample, y = ~value, color = ~grp, type = "box") |>
+      layout(xaxis = list(title = "", tickangle = -45),
+             yaxis = list(title = tr("qc_value")),
+             legend = list(title = list(text = a$cond))) |>
+      plotly_export("qc_distribution")
+  })
+
+  output$qc_dist <- renderPlotly({
+    a <- analysis()
+    dm <- sample_dist_matrix(a$expr)
+    xs <- colnames(dm)
+    txt <- matrix(paste0(rep(xs, each = nrow(dm)), " / ", rep(xs, ncol(dm)),
+                         "<br>", round(as.vector(dm), 2)), nrow = nrow(dm))
+    plot_ly(z = dm, x = xs, y = xs, type = "heatmap", colorscale = "Blues",
+            reversescale = TRUE, text = txt, hoverinfo = "text") |>
+      layout(xaxis = list(type = "category", tickangle = -45),
+             yaxis = list(type = "category", autorange = "reversed")) |>
+      plotly_export("qc_sample_distances")
   })
 
   # ---------- Interactive PCA ----------
-  pca_data <- reactive({
-    a <- analysis()
-    mat <- a$expr
-    v <- apply(mat, 1, var)
-    top <- order(v, decreasing = TRUE)[seq_len(min(500, nrow(mat)))]
-    pc <- prcomp(t(mat[top, , drop = FALSE]), center = TRUE)
-    pv <- round(100 * pc$sdev^2 / sum(pc$sdev^2))
-    list(df = data.frame(name = rownames(pc$x), PC1 = pc$x[, 1],
-                         PC2 = pc$x[, 2], stringsAsFactors = FALSE),
-         pv = pv)
-  })
+  pca_data <- reactive(pca_scores(analysis()$expr))
 
   output$pca <- renderPlotly({
     a <- analysis()
@@ -606,7 +444,8 @@ server <- function(input, output, session) {
             marker = list(size = 12)) |>
       layout(xaxis = list(title = paste0("PC1 : ", d$pv[1], "%")),
              yaxis = list(title = paste0("PC2 : ", d$pv[2], "%")),
-             legend = list(title = list(text = input$color)))
+             legend = list(title = list(text = input$color))) |>
+      plotly_export("pca")
   })
 
   # ---------- Interactive volcano ----------
@@ -614,32 +453,65 @@ server <- function(input, output, session) {
     d <- res_df()
     lab <- c(Up = tr("up"), Down = tr("down"), NS = tr("ns"))
     d$st <- factor(lab[d$status], levels = unname(lab[c("Up", "Down", "NS")]))
-    cols <- setNames(c("red", "blue", "grey70"), unname(lab[c("Up", "Down", "NS")]))
     d$nlp <- -log10(pmax(d$padj, 1e-300))
     d$hover <- paste0("<b>", d$symbol, "</b><br>", tr("col_gene"), " : ", d$gene,
                       "<br>log2FC : ", round(d$log2FoldChange, 2),
                       "<br>padj : ", signif(d$padj, 3))
-    plot_ly(d, x = ~log2FoldChange, y = ~nlp, color = ~st, colors = cols,
+    plot_ly(d, x = ~log2FoldChange, y = ~nlp, color = ~st,
+            colors = status_colors(lab),
             type = "scattergl", mode = "markers",
             text = ~hover, hoverinfo = "text", key = ~gene,
             source = "volcano",
             marker = list(size = 6, opacity = 0.6)) |>
-      layout(xaxis = list(title = "log2 Fold Change"),
+      layout(title = list(text = paste0(tr("cmp"), " : ", cmp_label()), x = 0.05),
+             xaxis = list(title = "log2 Fold Change"),
              yaxis = list(title = "-log10(padj)"),
              shapes = list(vline(-input$lfc), vline(input$lfc),
                            hline(-log10(input$padj)))) |>
-      event_register("plotly_click")
+      event_register("plotly_click") |>
+      plotly_export("volcano")
   })
 
   observeEvent(event_data("plotly_click", source = "volcano"), {
     ev <- event_data("plotly_click", source = "volcano")
     g <- ev$key[[1]]
     req(g)
-    updateSelectizeInput(session, "gene", choices = gene_choices(),
-                         selected = g, server = TRUE)
+    select_gene(g)
   })
 
-  output$gene_info <- renderUI({
+  # ---------- MA plot ----------
+  output$ma <- renderPlotly({
+    d <- res_df()
+    lab <- c(Up = tr("up"), Down = tr("down"), NS = tr("ns"))
+    d$st <- factor(lab[d$status], levels = unname(lab[c("Up", "Down", "NS")]))
+    d$lbm <- log10(d$baseMean + 1)
+    d$hover <- paste0("<b>", d$symbol, "</b><br>", tr("col_gene"), " : ", d$gene,
+                      "<br>", tr("mean_expr"), " : ", round(d$baseMean, 1),
+                      "<br>log2FC : ", round(d$log2FoldChange, 2),
+                      "<br>padj : ", signif(d$padj, 3))
+    plot_ly(d, x = ~lbm, y = ~log2FoldChange, color = ~st,
+            colors = status_colors(lab),
+            type = "scattergl", mode = "markers",
+            text = ~hover, hoverinfo = "text", key = ~gene,
+            source = "ma",
+            marker = list(size = 6, opacity = 0.6)) |>
+      layout(title = list(text = paste0(tr("cmp"), " : ", cmp_label()), x = 0.05),
+             xaxis = list(title = "log10(mean expression + 1)"),
+             yaxis = list(title = "log2 Fold Change"),
+             shapes = list(hline(-input$lfc), hline(input$lfc))) |>
+      event_register("plotly_click") |>
+      plotly_export("ma_plot")
+  })
+
+  observeEvent(event_data("plotly_click", source = "ma"), {
+    ev <- event_data("plotly_click", source = "ma")
+    g <- ev$key[[1]]
+    req(g)
+    select_gene(g)
+  })
+
+  # ---------- Gene card and boxplot ----------
+  gene_card <- function() {
     g <- input$gene
     if (is.null(g) || g == "") return(helpText(tr("no_gene")))
     row <- res_df()[res_df()$gene == g, ]
@@ -652,7 +524,35 @@ server <- function(input, output, session) {
         strong(paste0(tr("mean_expr"), " : ")), round(row$baseMean, 1), " | ",
         strong(paste0(tr("status"), " : ")), row$status)
     )
+  }
+  output$gene_info_v <- renderUI(gene_card())
+  output$gene_info_m <- renderUI(gene_card())
+
+  gene_plot <- reactive({
+    a <- analysis()
+    req(input$gene, input$gene %in% rownames(a$expr))
+    if (a$type == "counts") {
+      pc <- plotCounts(a$dds, gene = input$gene, intgroup = a$cond,
+                       returnData = TRUE)
+      d <- data.frame(grp = pc[[a$cond]], value = pc$count)
+      ylab <- tr("y_counts")
+    } else {
+      d <- data.frame(grp = a$meta[[a$cond]], value = a$expr[input$gene, ])
+      ylab <- tr("y_tpm")
+    }
+    sym <- annot()[[input$gene]]
+    p <- ggplot(d, aes(grp, value, fill = grp)) +
+      geom_boxplot(alpha = 0.6) +
+      geom_jitter(width = 0.1, size = 3) +
+      labs(title = paste0(sym, " (", input$gene, ")"),
+           x = a$cond, y = ylab, fill = a$cond) +
+      theme_minimal(base_size = 14)
+    if (a$type == "counts") p <- p + scale_y_log10()
+    p
   })
+  output$geneplot   <- renderPlot(gene_plot())
+  output$geneplot_v <- renderPlot(gene_plot())
+  output$geneplot_m <- renderPlot(gene_plot())
 
   # ---------- Heatmap of top up / down genes ----------
   output$heatmap <- renderPlotly({
@@ -661,16 +561,9 @@ server <- function(input, output, session) {
     n <- input$hm_n
     req(n, n >= 1)
 
-    ordfun <- function(d) {
-      if (identical(input$hm_rank, "padj"))
-        d[order(d$padj, -abs(d$log2FoldChange)), , drop = FALSE]
-      else
-        d[order(-abs(d$log2FoldChange), d$padj), , drop = FALSE]
-    }
-    up <- head(ordfun(r[r$status == "Up", , drop = FALSE]), n)
-    dn <- head(ordfun(r[r$status == "Down", , drop = FALSE]), n)
-    up <- up[up$gene %in% rownames(a$expr), , drop = FALSE]
-    dn <- dn[dn$gene %in% rownames(a$expr), , drop = FALSE]
+    tg <- top_genes(r, n, input$hm_rank)
+    up <- tg$up[tg$up$gene %in% rownames(a$expr), , drop = FALSE]
+    dn <- tg$down[tg$down$gene %in% rownames(a$expr), , drop = FALSE]
     validate(need(nrow(up) + nrow(dn) > 0, tr("hm_none")))
 
     genes <- c(up$gene, dn$gene)
@@ -716,41 +609,20 @@ server <- function(input, output, session) {
              yaxis = list(type = "category", categoryorder = "array",
                           categoryarray = ylab, autorange = "reversed"),
              shapes = shapes,
-             margin = list(l = 130, b = 110))
+             margin = list(l = 130, b = 110)) |>
+      plotly_export("heatmap")
   })
-
-  # ---------- Gene boxplot ----------
-  gene_plot <- reactive({
-    a <- analysis()
-    req(input$gene, input$gene %in% rownames(a$expr))
-    if (a$type == "counts") {
-      pc <- plotCounts(a$dds, gene = input$gene, intgroup = a$cond,
-                       returnData = TRUE)
-      d <- data.frame(grp = pc[[a$cond]], value = pc$count)
-      ylab <- tr("y_counts")
-    } else {
-      d <- data.frame(grp = a$meta[[a$cond]], value = a$expr[input$gene, ])
-      ylab <- tr("y_tpm")
-    }
-    sym <- annot()[[input$gene]]
-    p <- ggplot(d, aes(grp, value, fill = grp)) +
-      geom_boxplot(alpha = 0.6) +
-      geom_jitter(width = 0.1, size = 3) +
-      labs(title = paste0(sym, " (", input$gene, ")"),
-           x = a$cond, y = ylab, fill = a$cond) +
-      theme_minimal(base_size = 14)
-    if (a$type == "counts") p <- p + scale_y_log10()
-    p
-  })
-  output$geneplot   <- renderPlot(gene_plot())
-  output$geneplot_v <- renderPlot(gene_plot())
 
   # ---------- Significant genes table ----------
-  output$table <- renderDT({
+  sig_table <- reactive({
     d <- res_df()
     d <- d[d$status != "NS",
            c("gene", "symbol", "baseMean", "log2FoldChange", "padj", "status")]
-    d <- d[order(d$padj), ]
+    d[order(d$padj), ]
+  })
+
+  output$table <- renderDT({
+    d <- sig_table()
     d$fiche <- ifelse(d$symbol == d$gene, "",
       paste0("<a href='https://www.genecards.org/cgi-bin/carddisp.pl?gene=",
              d$symbol, "' target='_blank'>GeneCards</a>"))
@@ -763,12 +635,107 @@ server <- function(input, output, session) {
       formatSignif(cn[5], 3)
   })
 
-  # ---------- TSV download ----------
+  # ---------- GO / KEGG enrichment ----------
+  enr <- eventReactive(input$enr_run, {
+    validate(need(input$orgdb != "none", tr("enr_need_org")))
+    r <- res_df()
+    g <- switch(input$enr_dir,
+                up   = r$gene[r$status == "Up"],
+                down = r$gene[r$status == "Down"],
+                both = r$gene[r$status != "NS"])
+    withProgress(message = tr("enr_prog"), value = 0.3, {
+      tryCatch(
+        run_enrichment(g, r$gene, input$orgdb, input$idtype,
+                       db = input$enr_db, ont = input$enr_ont,
+                       p_cut = input$enr_pcut),
+        error = function(e) {
+          m <- conditionMessage(e)
+          if (identical(m, "nopkg")) validate(need(FALSE, tr_iso("enr_nopkg")))
+          if (startsWith(m, "few:"))
+            validate(need(FALSE, tr_iso("enr_few", sub("few:", "", m))))
+          validate(need(FALSE, tr_iso("enr_fail", m)))
+        })
+    })
+  })
+
+  output$enr_plot <- renderPlot({
+    d <- enr()
+    validate(need(nrow(d) > 0, tr("enr_none")))
+    enrichment_plot(d, labels = list(ratio = tr("enr_ratio"), count = tr("enr_count")))
+  })
+
+  output$enr_table <- renderDT({
+    d <- enr()
+    validate(need(nrow(d) > 0, tr("enr_none")))
+    out <- data.frame(d$ID, d$Description, d$GeneRatio, d$p.adjust, d$Count,
+                      d$geneID, stringsAsFactors = FALSE)
+    names(out) <- c("ID", tr("enr_term"), tr("enr_ratio"), "padj",
+                    tr("enr_count"), tr("enr_genes"))
+    datatable(out, rownames = FALSE, filter = "top",
+              options = list(language = dt_lang(lang()))) |>
+      formatSignif("padj", 3)
+  })
+
+  # ---------- Downloads ----------
+  write_tsv <- function(x, file)
+    write.table(x, file, sep = "\t", quote = FALSE, row.names = FALSE)
+
   output$dl <- downloadHandler(
     filename = function() "results.tsv",
+    content = function(file) write_tsv(res_df(), file)
+  )
+
+  output$dl_sig <- downloadHandler(
+    filename = function() "significant_genes.tsv",
+    content = function(file) write_tsv(sig_table(), file)
+  )
+
+  output$dl_norm <- downloadHandler(
+    filename = function() "normalized_matrix.tsv",
     content = function(file) {
-      write.table(res_df(), file, sep = "\t", quote = FALSE,
-                  row.names = FALSE)
+      a <- analysis()
+      d <- data.frame(gene = rownames(a$expr),
+                      symbol = unname(annot()[rownames(a$expr)]),
+                      a$expr, check.names = FALSE)
+      write_tsv(d, file)
+    }
+  )
+
+  output$enr_dl <- downloadHandler(
+    filename = function() "enrichment.tsv",
+    content = function(file) write_tsv(enr(), file)
+  )
+
+  output$dl_report <- downloadHandler(
+    filename = function() "rnaseq_report.html",
+    content = function(file) {
+      a <- analysis()
+      d <- de_res()
+      r <- res_df()
+      tmp <- tempfile(fileext = ".Rmd")
+      file.copy("report/report.Rmd", tmp, overwrite = TRUE)
+      params <- list(
+        settings = list(
+          data_type = a$type, condition = a$cond, reference = d$ref,
+          compared = d$test, batch = if (is.null(a$batch)) "none" else a$batch,
+          min_count = input$minc, shrink = d$shrink,
+          limma_trend = if (a$type == "tpm") isTRUE(input$limma_trend) else NA,
+          padj = input$padj, lfc = input$lfc,
+          n_samples = ncol(a$expr), n_genes = nrow(r)),
+        res = r,
+        volcano = volcano_static(r, input$padj, input$lfc),
+        ma = ma_static(r, input$lfc),
+        pca = pca_static(pca_data(), a$meta, a$cond),
+        enrichment = tryCatch(enr(), error = function(e) NULL)
+      )
+      tryCatch(
+        rmarkdown::render(tmp, output_file = file, params = params,
+                          envir = new.env(parent = globalenv()), quiet = TRUE),
+        error = function(e) {
+          showNotification(tr_iso("m_report_fail", conditionMessage(e)),
+                           type = "error", duration = NULL)
+          stop(e)
+        })
     }
   )
 }
